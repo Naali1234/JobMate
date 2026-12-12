@@ -1,0 +1,94 @@
+// JobMate backend (Cloudflare Worker + D1). Secrets: ADMIN_PIN. Binding: DB.
+const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{'content-type':'application/json','cache-control':'no-store'}});
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const rnd=n=>hex(crypto.getRandomValues(new Uint8Array(n)));
+const te=new TextEncoder();
+const today=(o=0)=>new Date(Date.now()-o*864e5).toISOString().slice(0,10);
+const week=()=>{const d=new Date(),j=new Date(Date.UTC(d.getUTCFullYear(),0,1));return d.getUTCFullYear()+'-W'+Math.ceil(((d-j)/864e5+j.getUTCDay()+1)/7)};
+async function hashPin(pin,salt){const k=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:te.encode(salt),iterations:100000},k,256))}
+let ready;
+const init=env=>ready||(ready=env.DB.batch([
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,phone TEXT,role TEXT,exp INTEGER)'),
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS attempts(k TEXT,ts INTEGER)')]));
+const blocked=async(env,k)=>(await env.DB.prepare('SELECT COUNT(*) n FROM attempts WHERE k=?1 AND ts>?2').bind(k,Date.now()-9e5).first()).n>=8;
+const fail=(env,k)=>env.DB.prepare('INSERT INTO attempts VALUES(?1,?2)').bind(k,Date.now()).run();
+const clear=(env,k)=>env.DB.prepare('DELETE FROM attempts WHERE k=?1').bind(k).run();
+async function session(env,phone,role,hours){const t=rnd(24);await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE exp<?1').bind(Date.now()),env.DB.prepare('INSERT INTO sessions VALUES(?1,?2,?3,?4)').bind(t,phone,role,Date.now()+hours*36e5)]);return t}
+const who=async(req,env)=>{const t=(req.headers.get('authorization')||'').slice(7);return t?await env.DB.prepare('SELECT phone,role FROM sessions WHERE token=?1 AND exp>?2').bind(t,Date.now()).first():null};
+const out=(r,priv)=>({id:r.id,t:r.type,pos:r.position,cat:r.category,name:r.name||'',exp:r.experience||'',qual:r.qualification,notice:r.notice||'',loc:r.location,sal:r.salary||'',desc:r.description,wa:r.whatsapp,country:r.country,d:r.post_date,c:r.color||0,plan:r.plan,status:r.status,...(priv?{owner:r.owner,paymentStatus:r.payment_status,paymentRef:r.payment_ref||''}:{})});
+function clean(b,t){
+ const s=(k,n)=>String(b[k]==null?'':b[k]).trim().slice(0,n);
+ const o={position:s('pos',40),category:s('cat',40),qualification:s('qual',50),location:s('loc',40),description:s('desc',700),whatsapp:s('wa',24),country:s('country',60),country_code:s('countryCode',4),currency:s('currency',4),name:'',experience:'',notice:'',salary:''};
+ if(t==='W'){o.name=s('name',40);o.experience=s('exp',20);o.notice=s('notice',20)}else o.salary=s('sal',30);
+ const need=t==='W'?['position','name','experience','qualification','notice','location','description','whatsapp']:['position','qualification','location','description','whatsapp'];
+ if(need.some(k=>!o[k]))return{error:'Please fill in all the required fields.'};
+ if(o.description.split(/\s+/).length>60)return{error:'Description is over 60 words.'};
+ const w=o.whatsapp.replace(/\D/g,'');if(w.length<6||w.length>16)return{error:'Enter a valid WhatsApp number.'};
+ return o}
+const COLS='position=?1,category=?2,qualification=?3,location=?4,description=?5,whatsapp=?6,country=?7,country_code=?8,currency=?9,name=?10,experience=?11,notice=?12,salary=?13';
+const vals=o=>[o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary];
+async function api(req,env,p,m,ip){
+ const b=(m==='POST'||m==='PUT')?await req.json().catch(()=>({})):{};
+ const me=await who(req,env),adm=me&&me.role==='admin',usr=me&&me.role==='user';
+ if(p==='/api/state'&&m==='GET'){
+  const rows=(await env.DB.prepare('SELECT * FROM posts WHERE post_date>=?1 ORDER BY post_date DESC,created_at DESC LIMIT 600').bind(today(6)).all()).results;
+  const posts=[];for(const r of rows){if(adm||(usr&&r.owner===me.phone))posts.push(out(r,true));else if(r.status==='approved')posts.push(out(r,false))}
+  const pl=(await env.DB.prepare('SELECT * FROM plans').all()).results,links={};
+  pl.forEach(x=>{if(x.payment_link)links[x.id]=x.payment_link});
+  return J({posts,plans:pl.map(x=>({id:x.id,type:x.type,name:x.name,price:x.price,free:!!x.is_free})),links})}
+ if(p==='/api/login'&&m==='POST'){
+  const phone=String(b.phone||'').replace(/\D/g,''),pin=String(b.pin||''),k='u:'+phone;
+  if(phone.length<6||phone.length>16||!/^\d{4}$/.test(pin))return J({error:'Enter a valid mobile number and 4-digit PIN.'},400);
+  if(await blocked(env,k))return J({error:'Too many wrong attempts. Try again in 15 minutes.'},429);
+  const u=await env.DB.prepare('SELECT * FROM users WHERE phone=?1').bind(phone).first();
+  if(u){if(await hashPin(pin,u.salt)!==u.pin_hash){await fail(env,k);return J({error:'Incorrect PIN for this number.'},401)}await clear(env,k)}
+  else{const salt=rnd(8);await env.DB.prepare('INSERT INTO users(phone,pin_hash,salt) VALUES(?1,?2,?3)').bind(phone,await hashPin(pin,salt),salt).run()}
+  return J({token:await session(env,phone,'user',168),phone})}
+ if(p==='/api/admin/login'&&m==='POST'){
+  if(!env.ADMIN_PIN)return J({error:'Admin PIN is not set yet.'},503);
+  const k='a:'+ip;if(await blocked(env,k))return J({error:'Too many wrong attempts. Try again in 15 minutes.'},429);
+  if(String(b.pin||'')!==String(env.ADMIN_PIN)){await fail(env,k);return J({error:'Wrong PIN.'},401)}
+  await clear(env,k);return J({token:await session(env,'admin','admin',8)})}
+ if(!me)return J({error:'Please log in again.'},401);
+ if(p==='/api/posts'&&m==='POST'){
+  if(!usr)return J({error:'Please log in to post.'},401);
+  const t=b.t==='H'?'H':'W',plan=await env.DB.prepare('SELECT * FROM plans WHERE id=?1').bind(String(b.plan||'')).first();
+  if(!plan||plan.type!==t)return J({error:'Please select a valid plan for this post type.'},400);
+  const o=clean(b,t);if(o.error)return J(o,400);
+  let pay='not-required',ref='';
+  if(plan.is_free){const u=await env.DB.prepare('SELECT free_week FROM users WHERE phone=?1').bind(me.phone).first();if(u&&u.free_week===week())return J({error:'Your free weekly post has already been used.'},400);await env.DB.prepare('UPDATE users SET free_week=?1 WHERE phone=?2').bind(week(),me.phone).run()}
+  else{ref=String(b.paymentRef||'').trim().slice(0,40);if(!ref)return J({error:'Enter your PayPal transaction ID for payment verification.'},400);pay='pending'}
+  const d=/^\d{4}-\d{2}-\d{2}$/.test(b.d||'')&&Math.abs(Date.parse(b.d)-Date.parse(today()))<=1.5*864e5?b.d:today(),id='p'+rnd(8);
+  await env.DB.prepare('INSERT INTO posts(id,owner,type,position,category,qualification,location,description,whatsapp,country,country_code,currency,name,experience,notice,salary,plan,status,payment_status,payment_ref,color,post_date) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)')
+   .bind(id,me.phone,t,o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary,plan.id,'pending',pay,ref,Math.floor(Math.random()*7),d).run();
+  return J({ok:true,id})}
+ let mt=p.match(/^\/api\/posts\/([\w-]+)$/);
+ if(mt&&(m==='PUT'||m==='DELETE')){
+  const r=await env.DB.prepare('SELECT * FROM posts WHERE id=?1').bind(mt[1]).first();
+  if(!r)return J({error:'Post not found.'},404);
+  if(!adm&&r.owner!==me.phone)return J({error:'Not allowed.'},403);
+  if(m==='DELETE'){await env.DB.prepare('DELETE FROM posts WHERE id=?1').bind(r.id).run();return J({ok:true})}
+  const o=clean(b,r.type);if(o.error)return J(o,400);
+  await env.DB.prepare('UPDATE posts SET '+COLS+',status=?14 WHERE id=?15').bind(...vals(o),adm?r.status:'pending',r.id).run();
+  return J({ok:true})}
+ if(!adm)return J({error:'Admin only.'},403);
+ mt=p.match(/^\/api\/admin\/posts\/([\w-]+)\/(approve|reject|payok|payno)$/);
+ if(mt&&m==='POST'){
+  const r=await env.DB.prepare('SELECT * FROM posts WHERE id=?1').bind(mt[1]).first();
+  if(!r)return J({error:'Post not found.'},404);
+  const a=mt[2];
+  if(a==='payok')await env.DB.prepare("UPDATE posts SET payment_status='verified' WHERE id=?1").bind(r.id).run();
+  else if(a==='payno')await env.DB.prepare("UPDATE posts SET payment_status='rejected' WHERE id=?1").bind(r.id).run();
+  else if(a==='reject')await env.DB.prepare("UPDATE posts SET status='rejected' WHERE id=?1").bind(r.id).run();
+  else{if(r.payment_status!=='verified'&&r.payment_status!=='not-required')return J({error:'Verify the payment first.'},400);await env.DB.prepare("UPDATE posts SET status='approved' WHERE id=?1").bind(r.id).run()}
+  return J({ok:true})}
+ if(p==='/api/admin/plans'&&m==='PUT'){
+  const pl=(Array.isArray(b.plans)?b.plans:[]).slice(0,20),L=b.links||{};
+  await env.DB.batch([env.DB.prepare('DELETE FROM plans'),...pl.map(x=>{const l=String(L[x.id]||'').slice(0,500);return env.DB.prepare('INSERT INTO plans(id,type,name,price,is_free,payment_link) VALUES(?1,?2,?3,?4,?5,?6)').bind(String(x.id).slice(0,40),x.type==='H'?'H':'W',String(x.name||'').slice(0,80),Number(x.price)||0,x.free?1:0,!x.free&&/^https?:\/\//i.test(l)?l:null)})]);
+  return J({ok:true})}
+ return J({error:'Not found.'},404)}
+export default{async fetch(req,env){
+ const p=new URL(req.url).pathname;
+ if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
+ try{await init(env);return await api(req,env,p,req.method,req.headers.get('cf-connecting-ip')||'x')}
+ catch(e){return J({error:'Server error. Please try again.'},500)}}};

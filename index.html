@@ -124,20 +124,15 @@ const IC={exp:ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),qual:
 const LB={exp:'Experience',qual:'Qualification',loc:'Location',sal:'Salary',cat:'Category',notice:'Notice period',name:'Name'};
 const SEED=[];
 try{if(!localStorage.getItem('jm-clear-1')){localStorage.removeItem('ujb-posts');localStorage.removeItem('ujb-del');localStorage.setItem('jm-clear-1','1')}}catch(e){}
-let mine=[];try{mine=JSON.parse(localStorage.getItem('ujb-posts')||'[]')}catch(e){}
-const save=()=>{try{localStorage.setItem('ujb-posts',JSON.stringify(mine))}catch(e){}};
-const ADMIN_PIN='1566';let admin=false;
+let POSTS=[],adminToken='';let admin=false;
 let signedUser=null;try{signedUser=JSON.parse(sessionStorage.getItem('jm-user')||'null')}catch(e){}
-let accounts={};try{accounts=JSON.parse(localStorage.getItem('jm-accounts')||'{}')}catch(e){}
-const saveAccounts=()=>localStorage.setItem('jm-accounts',JSON.stringify(accounts));
-const userKey=()=>signedUser? signedUser.phone : '';
-const getAccount=()=>signedUser?(accounts[userKey()]||(accounts[userKey()]={phone:userKey(),pin:signedUser.pin,role:'W',freeWeek:'',balance:0,paidUntil:0,pendingPayment:[]})):null;
+const getAccount=()=>signedUser&&signedUser.token?{phone:signedUser.phone,role:'W'}:null;
+async function api(path,method,body,forceAdmin){const h={'content-type':'application/json'};method=method||'GET';const t=(forceAdmin||(admin&&adminToken&&method!=='POST'))?adminToken:(signedUser&&signedUser.token)||'';if(t)h.authorization='Bearer '+t;try{const r=await fetch(path,{method,headers:h,body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(r.status===401&&path.indexOf('login')<0){if(forceAdmin||(admin&&adminToken)){admin=false;adminToken=''}else{signedUser=null;try{sessionStorage.removeItem('jm-user')}catch(e){}updateAccountBar()}}if(!r.ok)return{error:j.error||'Something went wrong. Please try again.'};return j}catch(e){return{error:'No connection. Please try again.'}}}
+async function load(){const r=await api('/api/state');if(r.error)return;POSTS=r.posts||[];if(r.plans&&r.plans.length){planCatalog=r.plans;planPaymentLinks=r.links||{}}render();if(admin&&$('#adl').open)adminUI()}
 function updateAccountBar(){const a=getAccount();$('#accountBtn').style.display='none';$('#logoutBtn').style.display=a?'inline-block':'none';$('#accountInfo').textContent=a?('Signed in · '+a.phone):'';}
 function refreshPlanOptions(){const t=$('#f').dataset.ty||'W';const opts=planCatalog.filter(p=>p.type===t);$('#planChoice').innerHTML='<option value="">Select a plan</option>'+opts.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');$('#balanceInfo').textContent='Choose an available plan. Paid plans require payment proof and administrator verification.';}
 let currentCountry={name:'United States',code:'US',calling:'+1',currency:'USD'};
 let adminCountry='All countries';
-let del=[];try{del=JSON.parse(localStorage.getItem('ujb-del')||'[]')}catch(e){}
-let paid=[];try{paid=JSON.parse(localStorage.getItem('ujb-paid')||'[]')}catch(e){}
 let jobSeekerPayUrl='';let employerPayUrl='';
 let planCatalog=[
  {id:'free',type:'W',name:'Promotion – Free 1 post per week',price:0,free:true},
@@ -146,25 +141,17 @@ let planCatalog=[
  {id:'employer5',type:'H',name:'$5 per post · Valid for 5 days',price:5,free:false}
 ];
 let planPaymentLinks={};
-try{
- jobSeekerPayUrl=localStorage.getItem('jm-pay-seeker')||'';
- employerPayUrl=localStorage.getItem('jm-pay-employer')||'';
- const savedPlans=JSON.parse(localStorage.getItem('jm-plan-catalog')||'null');
- if(Array.isArray(savedPlans)&&savedPlans.length)planCatalog=savedPlans;
- const savedLinks=JSON.parse(localStorage.getItem('jm-plan-links')||'null');
- if(savedLinks&&typeof savedLinks==='object')planPaymentLinks=savedLinks;
-}catch(e){}
 if(!planPaymentLinks.jobseeker2&&jobSeekerPayUrl)planPaymentLinks.jobseeker2=jobSeekerPayUrl;
 if(!planPaymentLinks.employer5&&employerPayUrl)planPaymentLinks.employer5=employerPayUrl;
-const persistPlans=()=>{try{localStorage.setItem('jm-plan-catalog',JSON.stringify(planCatalog));localStorage.setItem('jm-plan-links',JSON.stringify(planPaymentLinks));}catch(e){}};
+const persistPlans=()=>{api('/api/admin/plans','PUT',{plans:planCatalog.map(p=>({id:p.id,type:p.type,name:p.name,price:p.price||0,free:!!p.free})),links:planPaymentLinks},true).then(r=>{if(r.error&&$('#pe'))$('#pe').textContent=r.error})};
 const planFor=id=>planCatalog.find(p=>p.id===id);
 const planLink=id=>planPaymentLinks[id]||'';
 const paidPlanFor=(type)=>planCatalog.find(p=>p.type===type&&!p.free);
 
-const all=()=>mine.concat(SEED.map(s=>Object.assign({},s,{d:iso(s.o)}))).filter(p=>!del.includes(p.id));
+const all=()=>POSTS;
 const postCountry=p=>p.country||p.countryName||currentCountry.name;
 const st={t:'A',c:'All',day:'all',q:''};
-const isMine=p=>mine.some(m=>m.id===p.id);
+const isMine=p=>!!(signedUser&&p.owner&&p.owner===signedUser.phone);
 
 $('#cat').innerHTML='<option value="All">All categories</option>'+CATS.map(c=>`<option>${esc(c)}</option>`).join('');
 $('#fcat').innerHTML=CATS.map(c=>`<option>${esc(c)}</option>`).join('');
@@ -198,7 +185,7 @@ function detail(id){
  $('#detc').innerHTML=`<div><span class="tag ${p.t}">${p.t==='W'?'SITUATION WANTED':'HIRING'}</span> <span class="dt">${fmt(p.d)}</span></div><h2>${esc(p.pos)}</h2>${rows}<div class="desc">${esc(p.desc)}</div><div class="drow"><span></span><span>WhatsApp<i style="font-style:normal">:</i></span><b>${esc(p.wa)}</b></div><div class="acts"><a class="wa" href="${waLink}" target="_blank" rel="noopener">Message on WhatsApp</a>${isMine(p)?'<button class="b" id="ed">Edit</button>':''}${(isMine(p)||admin)?'<button class="b del" id="dl">Delete</button>':''}<button class="b" id="cl" style="color:#0B1F3A;border-color:#0B1F3A">Close</button></div>`;
  $('#cl').onclick=()=>$('#det').close();
  if(isMine(p))$('#ed').onclick=()=>{$('#det').close();openForm(p)};
- if(isMine(p)||admin){let armed=false;$('#dl').onclick=e=>{if(!armed){armed=true;e.target.textContent='Tap again to delete';return}mine=mine.filter(m=>m.id!==p.id);if(!del.includes(p.id))del.push(p.id);try{localStorage.setItem('ujb-del',JSON.stringify(del))}catch(x){}save();$('#det').close();render()}}
+ if(isMine(p)||admin){let armed=false;$('#dl').onclick=e=>{if(!armed){armed=true;e.target.textContent='Tap again to delete';return}api('/api/posts/'+p.id,'DELETE').then(()=>{$('#det').close();load()})}}
  $('#det').showModal();
 }
 let editId=null,adminEditing=false;
@@ -222,18 +209,24 @@ $('#desc').oninput=words;
 document.querySelectorAll('.seg .b').forEach(b=>b.onclick=()=>{setTy(b.dataset.ty);refreshPlanOptions()});
 $('#cancel').onclick=()=>$('#frm').close();
 $('#f').onsubmit=async e=>{
- e.preventDefault();const t=$('#f').dataset.ty,v=k=>$('#'+k).value.trim();const acct=getAccount();if(!acct&&!adminEditing){$('#err').textContent='Please log in before posting.';return}const plan=adminEditing?(mine.find(m=>String(m.id)===String(editId))?.plan||$('#planChoice').value||'free'):$('#planChoice').value;if(!plan){$('#err').textContent='Plan selection is mandatory.';return}if(!adminEditing){const selectedPlan=planFor(plan);if(!selectedPlan||selectedPlan.type!==t){$('#err').textContent='Please select a valid plan for this post type.';return}}if(!adminEditing&&planFor(plan)?.free){const wk=new Date();const week=wk.getFullYear()+'-W'+Math.ceil((((wk-new Date(wk.getFullYear(),0,1))/86400000)+new Date(wk.getFullYear(),0,1).getDay()+1)/7);if(acct.freeWeek===week){$('#err').textContent='Your free weekly post has already been used.';return}}
+ e.preventDefault();const t=$('#f').dataset.ty,v=k=>$('#'+k).value.trim();
+ if(!getAccount()&&!adminEditing){$('#err').textContent='Please log in before posting.';return}
+ const plan=adminEditing?(POSTS.find(m=>String(m.id)===String(editId))?.plan||$('#planChoice').value||'free'):$('#planChoice').value;if(!plan){$('#err').textContent='Plan selection is mandatory.';return}
+ if(!adminEditing){const sp=planFor(plan);if(!sp||sp.type!==t){$('#err').textContent='Please select a valid plan for this post type.';return}}
  const need=t==='W'?['name','pos','exp','qual','notice','loc','desc','wa']:['pos','qual','loc','desc','wa'];
  if(need.some(k=>!v(k))){$('#err').textContent='Please fill in all the required fields.';return}
  if(words()>60){$('#err').textContent='Description is over 60 words.';return}
  const w=v('wa').replace(/\D/g,'').replace(/^0*/,'');if(w.length<6||w.length>14){$('#err').textContent='Enter a valid WhatsApp number for the detected country.';return}
- if(!planFor(plan)?.free&&!editId&&!v('txnId')){$('#err').textContent='Enter your PayPal transaction ID for payment verification.';return}const o={t,pos:v('pos'),cat:$('#fcat').value,qual:v('qual'),loc:v('loc'),desc:v('desc'),wa:currentCountry.calling+' '+w,country:currentCountry.name,countryCode:currentCountry.code,currency:currentCountry.currency};
+ if(!planFor(plan)?.free&&!editId&&!v('txnId')){$('#err').textContent='Enter your PayPal transaction ID for payment verification.';return}
+ const o={t,plan,d:iso(0),paymentRef:v('txnId'),pos:v('pos'),cat:$('#fcat').value,qual:v('qual'),loc:v('loc'),desc:v('desc'),wa:currentCountry.calling+' '+w,country:currentCountry.name,countryCode:currentCountry.code,currency:currentCountry.currency};
  if(t==='W'){o.name=v('name');o.exp=v('exp');o.notice=v('notice')}else if(v('sal'))o.sal=currentCountry.currency+' '+v('sal').replace(/^[A-Z]{3}\s*/i,'');
- if(editId){const i=mine.findIndex(m=>m.id===editId);const old=mine[i]||{};mine[i]=Object.assign({},old,{name:'',exp:'',notice:'',sal:''},o,{status:adminEditing?old.status:'pending'});}
- else {if(planFor(plan)?.free)acct.freeWeek=new Date().getFullYear()+'-W'+Math.ceil((((new Date()-new Date(new Date().getFullYear(),0,1))/86400000)+new Date(new Date().getFullYear(),0,1).getDay()+1)/7);mine.unshift(Object.assign({id:'m'+Date.now(),d:iso(0),c:Math.floor(Math.random()*COL.length),status:'pending',paymentStatus:(planFor(plan)?.free)?'not-required':'pending',owner:acct.phone,plan},o));if(!planFor(plan)?.free){mine[0].paymentRef=v('txnId');mine[0].paymentStatus='pending';}}
- saveAccounts();updateAccountBar();
- const wasNew=!editId;save();$('#frm').close();adminEditing=false;render();if(admin)adminUI();if(wasNew){$('#paymsg').textContent=planFor(plan)?.free?'Your post has been submitted. The administrator will approve it before it appears.':'Your paid post has been submitted. The administrator will verify your payment and approve the post before it appears.';$('#pay').showModal()}
+ const btn=e.submitter;if(btn)btn.disabled=true;
+ const r=editId?await api('/api/posts/'+editId,'PUT',o):await api('/api/posts','POST',o);
+ if(btn)btn.disabled=false;if(r.error){$('#err').textContent=r.error;return}
+ const wasNew=!editId;$('#frm').close();adminEditing=false;await load();
+ if(wasNew){$('#paymsg').textContent=planFor(plan)?.free?'Your post has been submitted. The administrator will approve it before it appears.':'Your paid post has been submitted. The administrator will verify your payment and approve the post before it appears.';$('#pay').showModal()}
 };
+
 $('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;st.t=b.dataset.t;document.querySelectorAll('#tabs .b').forEach(x=>x.setAttribute('aria-pressed',x===b));render()};
 $('#chips').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;st.day=b.dataset.d;render()};
 $('#cat').onchange=e=>{st.c=e.target.value;render()};
@@ -241,7 +234,7 @@ $('#q').oninput=e=>{st.q=e.target.value;render()};
 let pendingPost=false;$('#post').onclick=()=>{if(!getAccount()){pendingPost=true;$('#loginDlg').showModal();return}openForm(null)};
 $('#board').onclick=e=>{const n=e.target.closest('.note');if(n)detail(n.dataset.id)};
 
-$('#accountBtn').onclick=()=>$('#loginDlg').showModal();$('#loginClose').onclick=()=>{pendingPost=false;$('#loginDlg').close()};$('#logoutBtn').onclick=()=>{signedUser=null;sessionStorage.removeItem('jm-user');updateAccountBar();render()};$('#loginForm').onsubmit=e=>{e.preventDefault();const phone=$('#loginPhone').value.replace(/\D/g,'');const pin=$('#loginPin').value;if(phone.length<6||!/^\d{4}$/.test(pin)){$('#loginError').textContent='Enter a valid mobile number and 4-digit PIN.';return}if(accounts[phone]&&accounts[phone].pin!==pin){$('#loginError').textContent='Incorrect PIN for this number.';return}if(!accounts[phone])accounts[phone]={phone,pin,role:'W',freeWeek:'',balance:0,paidUntil:0,pendingPayment:[]};signedUser={phone,pin};sessionStorage.setItem('jm-user',JSON.stringify(signedUser));saveAccounts();updateAccountBar();$('#loginDlg').close();$('#loginError').textContent='';if(pendingPost){pendingPost=false;openForm(null)}};
+$('#accountBtn').onclick=()=>$('#loginDlg').showModal();$('#loginClose').onclick=()=>{pendingPost=false;$('#loginDlg').close()};$('#logoutBtn').onclick=()=>{signedUser=null;sessionStorage.removeItem('jm-user');updateAccountBar();load()};$('#loginForm').onsubmit=async e=>{e.preventDefault();const phone=$('#loginPhone').value.replace(/\D/g,'');const pin=$('#loginPin').value;if(phone.length<6||!/^\d{4}$/.test(pin)){$('#loginError').textContent='Enter a valid mobile number and 4-digit PIN.';return}const r=await api('/api/login','POST',{phone,pin});if(r.error){$('#loginError').textContent=r.error;return}signedUser={phone:r.phone,token:r.token};sessionStorage.setItem('jm-user',JSON.stringify(signedUser));updateAccountBar();$('#loginDlg').close();$('#loginError').textContent='';await load();if(pendingPost){pendingPost=false;openForm(null)}};
 function addDays(s,n){const a=s.split('-'),t=new Date(+a[0],a[1]-1,+a[2]+n);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())}
 function adminUI(){
  const c=$('#adc'),dlg=$('#adl'),cb='<button class="b" id="pc" style="color:#0B1F3A;border-color:#0B1F3A">Close</button>';
@@ -249,7 +242,7 @@ function adminUI(){
  if(!admin){
   dlg.classList.add('admin-login');c.classList.add('admin-login');
   c.innerHTML='<h2>Admin login</h2><label class="fl">PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label><div id="pe" role="alert" style="color:#B3261E;font-size:13px"></div><div class="acts"><button class="b gold" id="pg">Log in</button>'+cb+'</div>';
-  $('#pg').onclick=()=>{if($('#pin').value===ADMIN_PIN){admin=true;adminUI();render()}else $('#pe').textContent='Wrong PIN.'};
+  $('#pg').onclick=async()=>{const r=await api('/api/admin/login','POST',{pin:$('#pin').value},true);if(r.error){$('#pe').textContent=r.error;return}adminToken=r.token;admin=true;await load();adminUI()};
  }else{
   dlg.classList.remove('admin-login');c.classList.remove('admin-login');
   const min=iso(4),live=all().filter(p=>p.d>=min),W=live.filter(p=>p.t==='W').length,ex=live.filter(p=>p.d===min).length,cc={};
@@ -260,11 +253,11 @@ function adminUI(){
   const lst=live.filter(p=>p.owner||p.status).slice().sort((a,b)=>b.d.localeCompare(a.d)).map(card).join('')||'<div class="am">No submitted posts.</div>';
   c.innerHTML='<h2>Admin dashboard</h2><div class="sum"><div><b>'+pending.length+'</b>Pending approval</div><div><b>'+approved.length+'</b>Approved</div><div><b>'+rejected.length+'</b>Rejected</div><div><b>'+live.length+'</b>Total posts</div></div><h2 style=\"font-size:16px;margin-top:8px\">Pending payment verification ('+pendingPayments.length+')</h2><div>'+(pendingPayments.map(card).join('')||'<div class=\"am\">No payments awaiting verification.</div>')+'</div><h2 style=\"font-size:16px;margin-top:8px\">Pending post approval ('+pending.length+')</h2><div>'+(pending.map(card).join('')||'<div class=\"am\">No posts awaiting approval.</div>')+'</div><div class="am">By category: '+cats+'</div><h2 style="font-size:16px;margin-top:8px">Country management</h2><label class="fl">View notice board by country<select id="countryView"><option>All countries</option>'+Array.from(new Set(all().map(postCountry).filter(Boolean))).sort().map(n=>'<option>'+esc(n)+'</option>').join('')+'</select></label><div class="am">Countries in this browser’s posts: '+Array.from(new Set(all().map(postCountry).filter(Boolean))).length+'</div><div id="countryStats" class="am"></div><h2 style="font-size:16px;margin-top:8px">Screen photo</h2><label class="fl">Upload / change header image<input id="headerPhoto" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label><img id="headerPreview" class="proof-thumb" alt="Header photo preview" style="max-width:100%;max-height:150px;display:none"><button class="b" id="saveHeaderPhoto" style="color:#0B1F3A;border-color:#0B1F3A">Save previewed photo</button><div class="am">Photo is saved on this device in this prototype. Cloudflare R2 is required to share it with all visitors.</div><button class="b" id="resetPhoto" style="color:#0B1F3A;border-color:#0B1F3A">Restore default photo</button><h2 style="font-size:16px;margin-top:8px">Plan management</h2><div class="am">Create separate plans for job seekers and employers. Free plans do not need payment links.</div><div id="planAdminList">'+planCatalog.map(p=>'<div class="ar" data-plan-row="'+esc(p.id)+'"><div style="min-width:0"><b>'+esc(p.name)+'</b><div class="am">'+(p.type==='W'?'Job seeker':'Employer')+' · '+(p.free?'Free plan':'Paid plan · '+(planLink(p.id)?'Payment link saved':'Payment link not set'))+'</div></div><div class="aa"><button class="b" data-plan-edit="'+esc(p.id)+'">Edit</button><button class="b del" data-plan-delete="'+esc(p.id)+'">Delete</button></div></div>').join('')+'</div><div class="acts"><button class="b gold" id="addPlan">Add plan</button></div><div id="planEditor" style="display:none;border:1px solid #DDD;border-radius:8px;padding:10px"><h3 id="planEditorTitle">Add plan</h3><label class="fl">Plan name<input id="planName" maxlength="70" placeholder="Enter plan name"></label><label class="fl">For<select id="planType"><option value="W">Job seeker</option><option value="H">Employer</option></select></label><label class="fl">Plan type<select id="planKind"><option value="paid">Paid</option><option value="free">Free</option></select></label><label class="fl">Price / description<input id="planPrice" maxlength="40" placeholder="e.g. $3 per post · Valid for 5 days"></label><label class="fl" id="planLinkLabel">Payment link<input id="planLinkInput" type="url" placeholder="https://"></label><div class="acts"><button class="b gold" id="savePlan">Save plan</button><button class="b" id="cancelPlan">Cancel</button></div></div><div id="pe" role="alert" style="color:#B3261E;font-size:13px"></div><h2 style="font-size:16px;margin-top:6px">All posts</h2><div>'+lst+'</div><div class="note-small">Tap Paid or Unpaid to change a post\u2019s payment status. Delete removes the post.</div><div class="acts"><button class="b" id="lo" style="color:#0B1F3A;border-color:#0B1F3A">Log out</button>'+cb+'</div>';
   const countryView=$('#countryView');if(countryView){countryView.value=adminCountry;const updateCountryStats=()=>{adminCountry=countryView.value;const ps=all().filter(p=>adminCountry==='All countries'||postCountry(p)===adminCountry);$('#countryStats').textContent='Posts in '+adminCountry+': '+ps.length+' (Hiring: '+ps.filter(p=>p.t==='H').length+', Situation Wanted: '+ps.filter(p=>p.t==='W').length+')';};countryView.onchange=()=>{updateCountryStats();const ps=all().filter(p=>adminCountry==='All countries'||postCountry(p)===adminCountry);$('#info').textContent='Admin country view: '+adminCountry+' · '+ps.length+' posts';$('#board').innerHTML=ps.length?ps.map(note).join(''):'<div class="empty">No posts for this country.</div>';};updateCountryStats();}let pendingHeaderPhoto='';const hp=$('#headerPhoto');if(hp)hp.onchange=()=>{const f=hp.files&&hp.files[0];if(!f)return;const ext=(f.name.split('.').pop()||'').toLowerCase(),allowed=['jpg','jpeg','png','webp'],mime=(f.type||'').toLowerCase();if(!allowed.includes(ext)||(!['image/jpeg','image/jpg','image/png','image/webp',''].includes(mime)&&!mime.startsWith('image/'))){$('#pe').textContent='Please choose a JPG, JPEG, PNG or WEBP image.';hp.value='';return}if(f.size>12*1024*1024){$('#pe').textContent='Header image must be 12 MB or smaller.';hp.value='';return}const rd=new FileReader();rd.onerror=()=>$('#pe').textContent='Could not read this photo. Please try another file.';rd.onload=()=>{const im=new Image();im.onload=()=>{const cv=document.createElement('canvas'),maxW=1400,scale=Math.min(1,maxW/im.width);cv.width=Math.max(1,Math.round(im.width*scale));cv.height=Math.max(1,Math.round(im.height*scale));const ctx=cv.getContext('2d');if(!ctx){$('#pe').textContent='Your browser could not process this image.';return}ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(im,0,0,cv.width,cv.height);pendingHeaderPhoto=cv.toDataURL('image/jpeg',.68);$('#headerPreview').src=pendingHeaderPhoto;$('#headerPreview').style.display='block';$('#pe').textContent='Photo preview ready. Select Save previewed photo to apply it.';};im.onerror=()=>$('#pe').textContent='This photo could not be opened. Try saving it again as JPG.';im.src=rd.result;};rd.readAsDataURL(f);};const savePhoto=$('#saveHeaderPhoto');if(savePhoto)savePhoto.onclick=()=>{if(!pendingHeaderPhoto){$('#pe').textContent='Choose an image and preview it first.';return}try{localStorage.setItem('ujb-header-photo',pendingHeaderPhoto);$('.sky').src=pendingHeaderPhoto;$('#pe').textContent='Header photo saved on this device.';pendingHeaderPhoto='';}catch(e){$('#pe').textContent='Could not save this image in browser storage. Try a smaller image; shared images require Cloudflare R2.'}};const reset=$('#resetPhoto');if(reset)reset.onclick=()=>{try{localStorage.removeItem('ujb-header-photo')}catch(e){};$('.sky').src=defaultHeaderPhoto;$('#pe').textContent='Default header photo restored on this device.';if(hp)hp.value='';pendingHeaderPhoto='';if($('#headerPreview'))$('#headerPreview').style.display='none';};let editingPlanId=null;const editor=$('#planEditor'),showPlanEditor=(p)=>{editingPlanId=p?p.id:null;$('#planEditorTitle').textContent=p?'Edit plan':'Add plan';$('#planName').value=p?p.name:'';$('#planType').value=p?p.type:'W';$('#planKind').value=p&&p.free?'free':'paid';$('#planPrice').value=p&&!p.free?(p.priceLabel||p.name):'';$('#planLinkInput').value=p?planLink(p.id):'';$('#planLinkLabel').style.display=p&&p.free?'none':($('#planKind').value==='free'?'none':'block');editor.style.display='block';};$('#addPlan').onclick=()=>showPlanEditor(null);$('#cancelPlan').onclick=()=>{editor.style.display='none';editingPlanId=null};$('#planKind').onchange=()=>{$('#planLinkLabel').style.display=$('#planKind').value==='free'?'none':'block'};$('#savePlan').onclick=()=>{const name=$('#planName').value.trim(),type=$('#planType').value,free=$('#planKind').value==='free',link=$('#planLinkInput').value.trim(),priceLabel=$('#planPrice').value.trim();if(!name){$('#pe').textContent='Enter a plan name.';return}if(!free&&link&&!/^https?:\/\//i.test(link)){$('#pe').textContent='Payment link must start with https://';return}let id=editingPlanId;if(!id){id='plan_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);planCatalog.push({id,type,name,price:0,priceLabel,free})}else{const target=planFor(id);if(!target)return;target.type=type;target.name=name;target.free=free;target.priceLabel=priceLabel;}const target=planFor(id);target.type=type;target.name=name;target.free=free;target.priceLabel=priceLabel;if(free){delete planPaymentLinks[id]}else{planPaymentLinks[id]=link}persistPlans();if(id==='jobseeker2'){jobSeekerPayUrl=planLink(id);try{localStorage.setItem('jm-pay-seeker',jobSeekerPayUrl)}catch(e){}}if(id==='employer5'){employerPayUrl=planLink(id);try{localStorage.setItem('jm-pay-employer',employerPayUrl)}catch(e){}}adminUI();};$('#planAdminList').onclick=e=>{const edit=e.target.closest('[data-plan-edit]'),delp=e.target.closest('[data-plan-delete]');if(edit){showPlanEditor(planFor(edit.dataset.planEdit));return}if(delp){const id=delp.dataset.planDelete;if(!confirm('Delete this plan? Existing posts and payment records will be kept.'))return;planCatalog=planCatalog.filter(p=>p.id!==id);delete planPaymentLinks[id];persistPlans();if(id==='jobseeker2'){jobSeekerPayUrl='';try{localStorage.removeItem('jm-pay-seeker')}catch(e){}}if(id==='employer5'){employerPayUrl='';try{localStorage.removeItem('jm-pay-employer')}catch(e){}}adminUI();return}};
-  $('#lo').onclick=()=>{admin=false;$('#adl').close();render()};
+  $('#lo').onclick=()=>{admin=false;adminToken='';$('#adl').close();load()};
   c.onclick=e=>{
-   const eda=e.target.closest('[data-edit-admin]'),cr=e.target.closest('[data-credit]'),payok=e.target.closest('[data-payok]'),payno=e.target.closest('[data-payno]'),ap=e.target.closest('[data-approve]'),rj=e.target.closest('[data-reject]'),x=e.target.closest('[data-x]');if(eda){const post=mine.find(m=>String(m.id)===String(eda.dataset.editAdmin));if(post){$('#adl').close();openForm(post)}return}if(cr){const a=accounts[cr.dataset.credit];if(a){a.balance+=3;a.paidUntil=Date.now()+183*86400000;saveAccounts();adminUI()}return}
-   if(payok||payno||ap||rj){const id=payok?payok.dataset.payok:payno?payno.dataset.payno:ap?ap.dataset.approve:rj.dataset.reject;const post=mine.find(m=>String(m.id)===String(id));if(post){if(payok){post.paymentStatus='verified';post.paymentVerifiedAt=new Date().toISOString();}if(payno){post.paymentStatus='rejected';post.paymentRejectedAt=new Date().toISOString();}if(ap){if(!planFor(post.plan)?.free&&post.paymentStatus!=='verified')return;post.status='approved';post.approvedAt=new Date().toISOString();}if(rj){post.status='rejected';post.rejectedAt=new Date().toISOString();}save();adminUI();render()}return}
-   if(x){if(x.dataset.arm!=='1'){x.dataset.arm='1';x.textContent='Tap again';return}const id=x.dataset.x;mine=mine.filter(m=>m.id!==id);if(!del.includes(id))del.push(id);try{localStorage.setItem('ujb-del',JSON.stringify(del))}catch(z){}save();adminUI();render()}
+   const eda=e.target.closest('[data-edit-admin]'),cr=e.target.closest('[data-credit]'),payok=e.target.closest('[data-payok]'),payno=e.target.closest('[data-payno]'),ap=e.target.closest('[data-approve]'),rj=e.target.closest('[data-reject]'),x=e.target.closest('[data-x]');if(eda){const post=POSTS.find(m=>String(m.id)===String(eda.dataset.editAdmin));if(post){$('#adl').close();openForm(post)}return}
+   if(payok||payno||ap||rj){const id=payok?payok.dataset.payok:payno?payno.dataset.payno:ap?ap.dataset.approve:rj.dataset.reject,act=payok?'payok':payno?'payno':ap?'approve':'reject';api('/api/admin/posts/'+id+'/'+act,'POST',{},true).then(r=>{if(r.error&&$('#pe'))$('#pe').textContent=r.error;load()});return}
+   if(x){if(x.dataset.arm!=='1'){x.dataset.arm='1';x.textContent='Tap again';return}const id=x.dataset.x;api('/api/posts/'+id,'DELETE',null,true).then(()=>load())}
   };
  }
  $('#pc').onclick=()=>$('#adl').close();
@@ -282,6 +275,7 @@ async function detectCountry(){
 detectCountry();
 updateAccountBar();
 render();
+load();
 </script>
 </body>
 </html>
