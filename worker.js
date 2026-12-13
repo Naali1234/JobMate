@@ -95,7 +95,7 @@ async function api(req,env,p,m,ip){
   else{ref=String(b.paymentRef||'').trim().slice(0,40);if(!ref)return J({error:'Enter your PayPal transaction ID for payment verification.'},400);pay='pending'}
   const d=/^\d{4}-\d{2}-\d{2}$/.test(b.d||'')&&Math.abs(Date.parse(b.d)-Date.parse(today()))<=1.5*864e5?b.d:today(),id='p'+rnd(8);
   await env.DB.prepare('INSERT INTO posts(id,owner,type,position,category,qualification,location,description,whatsapp,country,country_code,currency,name,experience,notice,salary,plan,status,payment_status,payment_ref,color,post_date,email,contact_via) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)')
-   .bind(id,me.phone,t,o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary,plan.id,'pending',pay,ref,Math.floor(Math.random()*7),d,o.email,o.via).run();
+   .bind(id,me.phone,t,o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary,plan.id,plan.is_free?'approved':'pending',pay,ref,Math.floor(Math.random()*7),d,o.email,o.via).run();
   return J({ok:true,id})}
  let mt=p.match(/^\/api\/posts\/([\w-]+)$/);
  if(mt&&(m==='PUT'||m==='DELETE')){
@@ -104,7 +104,7 @@ async function api(req,env,p,m,ip){
   if(!adm&&r.owner!==me.phone)return J({error:'Not allowed.'},403);
   if(m==='DELETE'){await env.DB.prepare('DELETE FROM posts WHERE id=?1').bind(r.id).run();return J({ok:true})}
   const o=clean(b,r.type);if(o.error)return J(o,400);o.country=r.country;o.country_code=r.country_code;
-  await env.DB.prepare('UPDATE posts SET '+COLS+',status=?16 WHERE id=?17').bind(...vals(o),adm?r.status:'pending',r.id).run();
+  await env.DB.prepare('UPDATE posts SET '+COLS+',status=?16 WHERE id=?17').bind(...vals(o),adm?r.status:(r.payment_status==='not-required'?r.status:'pending'),r.id).run();
   return J({ok:true})}
  if(!adm)return J({error:'Admin only.'},403);
  if(p==='/api/admin/messages'&&m==='GET'){
