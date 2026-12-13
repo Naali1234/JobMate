@@ -273,6 +273,10 @@ function adminUI(){
 }
 $('#adm').onclick=()=>{adminUI();$('#adl').showModal()};
 let adminShortcutVisible=false;document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='m'){e.preventDefault();adminShortcutVisible=!adminShortcutVisible;$('#adm').style.display=adminShortcutVisible?'block':'none'}});
+const showAdm=on=>{adminShortcutVisible=on;$('#adm').style.display=on?'block':'none'};
+if(location.hash==='#admin')showAdm(true);
+addEventListener('hashchange',()=>{if(location.hash==='#admin')showAdm(true)});
+let logoTaps=[];$('.lg').onclick=()=>{const n=Date.now();logoTaps=logoTaps.filter(t=>n-t<3000);logoTaps.push(n);if(logoTaps.length>=5){logoTaps=[];showAdm(!adminShortcutVisible)}};
 async function detectCountry(){
  const map={US:{name:'United States',currency:'USD'},AE:{name:'United Arab Emirates',currency:'AED'},QA:{name:'Qatar',currency:'QAR'},UG:{name:'Uganda',currency:'UGX'},GB:{name:'United Kingdom',currency:'GBP'},IN:{name:'India',currency:'INR'},SA:{name:'Saudi Arabia',currency:'SAR'},KW:{name:'Kuwait',currency:'KWD'},BH:{name:'Bahrain',currency:'BHD'},OM:{name:'Oman',currency:'OMR'},CA:{name:'Canada',currency:'CAD'},AU:{name:'Australia',currency:'AUD'},PK:{name:'Pakistan',currency:'PKR'},PH:{name:'Philippines',currency:'PHP'},EG:{name:'Egypt',currency:'EGP'},ZA:{name:'South Africa',currency:'ZAR'},NG:{name:'Nigeria',currency:'NGN'},KE:{name:'Kenya',currency:'KES'},TR:{name:'Türkiye',currency:'TRY'},FR:{name:'France',currency:'EUR'},DE:{name:'Germany',currency:'EUR'}};
  const calling={US:'+1',AE:'+971',QA:'+974',UG:'+256',GB:'+44',IN:'+91',SA:'+966',KW:'+965',BH:'+973',OM:'+968',CA:'+1',AU:'+61',PK:'+92',PH:'+63',EG:'+20',ZA:'+27',NG:'+234',KE:'+254',TR:'+90',FR:'+33',DE:'+49'};
