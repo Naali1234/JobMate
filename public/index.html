@@ -67,7 +67,7 @@ form textarea{min-height:90px}
 @media(max-width:480px){.hd{min-height:132px}.ht{max-width:72%}.chips .b{font-size:11px}}
 .proof-thumb{display:block;max-width:240px;max-height:180px;object-fit:contain;border:1px solid #d7dce2;border-radius:8px;margin:8px 0}.proof-link{display:inline-block;margin:5px 0;font-weight:700;color:#174b7a}.state-pill{display:inline-block;padding:3px 8px;border-radius:12px;font-size:11px;font-weight:800}.state-pending{background:#fff0c2;color:#765300}.state-ok{background:#ddf5e5;color:#116b35}.state-no{background:#fce1e1;color:#a32121}
 
-#adl.admin-dialog{width:min(1180px,calc(100vw - 28px));max-width:1180px;max-height:94vh}
+#adl.admin-dialog{width:min(790px,calc(100vw - 28px));max-width:790px;max-height:94vh}
 #adl.admin-dialog .dl{max-height:94vh;overflow:auto}
 @media(max-width:700px){#adl.admin-dialog{width:calc(100vw - 16px);max-height:96vh}#adl.admin-dialog .dl{padding:12px}}
 #adl.admin-dialog.admin-login{width:min(290px,calc(100vw - 28px));max-width:290px;max-height:none}#adl.admin-dialog.admin-login .dl{padding:12px;gap:8px}#adl.admin-login h2{font-size:16px}#adl.admin-login .fl input{min-height:34px}
@@ -100,7 +100,7 @@ form textarea{min-height:90px}
 <label>Location<input id="loc" placeholder="e.g. Dubai, Jebel Ali" maxlength="40"></label>
 <label class="h">Salary scale (optional)<div class="ig"><span id="salaryCurrency">USD</span><input id="sal" placeholder="4,000–6,000" maxlength="24"></div></label>
 <label>Description <span class="cnt" id="cnt">0 / 60 words</span><textarea id="desc"></textarea></label>
-<label>PayPal transaction ID (required for paid plans)<input id="txnId" maxlength="30" placeholder="e.g. 5TY05013RG002845M"></label><label>WhatsApp number<div class="ig"><span id="phonePrefix">+1</span><input id="wa" type="tel" inputmode="numeric" placeholder="5X XXX XXXX" maxlength="12"></div></label>
+<label>PayPal transaction ID (required for paid plans)<input id="txnId" maxlength="30" placeholder="e.g. 5TY05013RG002845M"></label><label class="h">How should job seekers contact you?<select id="via"><option value="whatsapp">WhatsApp</option><option value="email">Email</option><option value="both">Both WhatsApp and email</option></select></label><label class="h" id="emailLbl">Email address<input id="email" type="email" maxlength="80" placeholder="name@company.com"></label><label id="waLbl">WhatsApp number<div class="ig"><span id="phonePrefix">+1</span><input id="wa" type="tel" inputmode="numeric" placeholder="5X XXX XXXX" maxlength="12"></div></label>
 <div id="err" role="alert" style="color:#B3261E;font-size:13px"></div>
 <div class="acts"><button type="submit" class="b gold">Save post</button><button type="button" class="b" id="cancel" style="color:#0B1F3A;border-color:#0B1F3A">Cancel</button></div>
 <div class="note-small">Posts show for 5 days. Posts you create on this device can be edited or deleted by you.</div>
@@ -178,12 +178,12 @@ function detail(id){
  const p=all().find(x=>x.id===id);if(!p)return;
  const f=p.t==='W'?['name','cat','exp','qual','notice','loc']:['cat','qual','loc','sal'];
  const rows=f.filter(k=>p[k]).map(k=>`<div class="drow"><span>${IC[k]}</span><span>${LB[k]}<i style="font-style:normal">:</i></span><b>${esc(p[k])}</b></div>`).join('');
- const wa=String(p.wa).replace(/\D/g,'');
+ const wa=String(p.wa||'').replace(/\D/g,''),via=p.via||'whatsapp',useWa=via!=='email'&&wa,useEm=via!=='whatsapp'&&p.email;
  const message=p.t==='W'
   ? `Hello,\nWe came across your advertisement on JobMate.\nReference: JobMate – ${p.pos}\nKindly share your updated CV for our reference.\nThank you.`
   : `Hello,\nI found your job advertisement on JobMate.\nReference: JobMate – Hiring – ${p.pos}\nKindly find my updated CV attached for your perusal.\nThank you.`;
  const waLink=`https://wa.me/${wa}?text=${encodeURIComponent(message)}`;
- $('#detc').innerHTML=`<div><span class="tag ${p.t}">${p.t==='W'?'SITUATION WANTED':'HIRING'}</span> <span class="dt">${fmt(p.d)}</span></div><h2>${esc(p.pos)}</h2>${rows}<div class="desc">${esc(p.desc)}</div><div class="drow"><span></span><span>WhatsApp<i style="font-style:normal">:</i></span><b>${esc(p.wa)}</b></div><div class="acts"><a class="wa" href="${waLink}" target="_blank" rel="noopener">Message on WhatsApp</a>${(getAccount()&&!isMine(p)&&!admin)?'<button class="b gold" id="msg">Message</button>':''}${(!getAccount()&&!admin)?'<button class="b" id="msgLogin">Log in to message</button>':''}${isMine(p)?'<button class="b" id="ed">Edit</button>':''}${(isMine(p)||admin)?'<button class="b del" id="dl">Delete</button>':''}<button class="b" id="cl" style="color:#0B1F3A;border-color:#0B1F3A">Close</button></div>`;
+ $('#detc').innerHTML=`<div><span class="tag ${p.t}">${p.t==='W'?'SITUATION WANTED':'HIRING'}</span> <span class="dt">${fmt(p.d)}</span></div><h2>${esc(p.pos)}</h2>${rows}<div class="desc">${esc(p.desc)}</div><div class="acts">${useWa?`<a class="wa" href="${waLink}" target="_blank" rel="noopener">WhatsApp</a>`:''}${useEm?`<a class="wa" style="background:#0B1F3A" href="mailto:${esc(p.email)}?subject=${encodeURIComponent('JobMate – '+p.pos)}&body=${encodeURIComponent(message)}">Email</a>`:''}${(getAccount()&&!isMine(p)&&!admin)?'<button class="b gold" id="msg">Message</button>':''}${(!getAccount()&&!admin)?'<button class="b" id="msgLogin">Log in to message</button>':''}${isMine(p)?'<button class="b" id="ed">Edit</button>':''}${(isMine(p)||admin)?'<button class="b del" id="dl">Delete</button>':''}<button class="b" id="cl" style="color:#0B1F3A;border-color:#0B1F3A">Close</button></div>`;
  $('#cl').onclick=()=>$('#det').close();
  if($('#msg'))$('#msg').onclick=()=>{$('#det').close();openThread({postId:p.id,pos:p.pos,thread:'',msgs:[]})};
  if($('#msgLogin'))$('#msgLogin').onclick=()=>{$('#det').close();$('#loginDlg').showModal()};
@@ -192,7 +192,9 @@ function detail(id){
  $('#det').showModal();
 }
 let editId=null,adminEditing=false;
-function setTy(t){$('#f').dataset.ty=t;document.querySelectorAll('.seg .b').forEach(b=>b.setAttribute('aria-pressed',b.dataset.ty===t))}
+function syncVia(){const h=$('#f').dataset.ty==='H',v=$('#via').value;$('#emailLbl').style.display=(h&&v==='whatsapp')?'none':'';$('#waLbl').style.display=(h&&v==='email')?'none':''}
+function setTy(t){$('#f').dataset.ty=t;document.querySelectorAll('.seg .b').forEach(b=>b.setAttribute('aria-pressed',b.dataset.ty===t));syncVia()}
+$('#via').onchange=syncVia;
 function openForm(p){
  adminEditing=!!(admin&&p);
  if(!getAccount()&&!adminEditing){ $('#loginDlg').showModal(); return; }
@@ -201,6 +203,7 @@ function openForm(p){
  setTy(p?p.t:(getAccount().role||'W'));refreshPlanOptions();
  ['name','pos','exp','qual','notice','loc','sal','desc','wa'].forEach(k=>$('#'+k).value=p&&p[k]?p[k]:'');
  $('#fcat').value=p?p.cat:CATS[0];if(p&&p.plan)$('#planChoice').value=p.plan;$('#sal').value=p&&p.sal?p.sal.replace(/^[A-Z]{3}\s*/i,''):'';$('#wa').value=p&&p.wa?p.wa.replace(/^\+?[0-9]{1,4}\s*/,''):'';$('#phonePrefix').textContent=currentCountry.calling;$('#salaryCurrency').textContent=currentCountry.currency;
+ $('#via').value=p&&p.via?p.via:'whatsapp';$('#email').value=p&&p.email?p.email:'';syncVia();
  words();$('#frm').showModal();
 }
 const words=()=>{const n=$('#desc').value.trim().split(/\s+/).filter(Boolean).length;$('#cnt').textContent=n+' / 60 words';return n};
@@ -216,12 +219,14 @@ $('#f').onsubmit=async e=>{
  if(!getAccount()&&!adminEditing){$('#err').textContent='Please log in before posting.';return}
  const plan=adminEditing?(POSTS.find(m=>String(m.id)===String(editId))?.plan||$('#planChoice').value||'free'):$('#planChoice').value;if(!plan){$('#err').textContent='Plan selection is mandatory.';return}
  if(!adminEditing){const sp=planFor(plan);if(!sp||sp.type!==t){$('#err').textContent='Please select a valid plan for this post type.';return}}
- const need=t==='W'?['name','pos','exp','qual','notice','loc','desc','wa']:['pos','qual','loc','desc','wa'];
+ const via=t==='H'?$('#via').value:'whatsapp',needWa=via!=='email',needEm=t==='H'&&via!=='whatsapp';
+ const need=(t==='W'?['name','pos','exp','qual','notice','loc','desc']:['pos','qual','loc','desc']).concat(needWa?['wa']:[]).concat(needEm?['email']:[]);
  if(need.some(k=>!v(k))){$('#err').textContent='Please fill in all the required fields.';return}
  if(words()>60){$('#err').textContent='Description is over 60 words.';return}
- const w=v('wa').replace(/\D/g,'').replace(/^0*/,'');if(w.length<6||w.length>14){$('#err').textContent='Enter a valid WhatsApp number for the detected country.';return}
+ const w=v('wa').replace(/\D/g,'').replace(/^0*/,'');if(needWa&&(w.length<6||w.length>14)){$('#err').textContent='Enter a valid WhatsApp number for the detected country.';return}
+ if(needEm&&!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v('email'))){$('#err').textContent='Enter a valid email address.';return}
  if(!planFor(plan)?.free&&!editId&&!v('txnId')){$('#err').textContent='Enter your PayPal transaction ID for payment verification.';return}
- const o={t,plan,d:iso(0),paymentRef:v('txnId'),pos:v('pos'),cat:$('#fcat').value,qual:v('qual'),loc:v('loc'),desc:v('desc'),wa:currentCountry.calling+' '+w,country:currentCountry.name,countryCode:currentCountry.code,currency:currentCountry.currency};
+ const o={t,plan,d:iso(0),paymentRef:v('txnId'),pos:v('pos'),cat:$('#fcat').value,qual:v('qual'),loc:v('loc'),desc:v('desc'),wa:needWa?currentCountry.calling+' '+w:'',via,email:needEm?v('email'):'',country:currentCountry.name,countryCode:currentCountry.code,currency:currentCountry.currency};
  if(t==='W'){o.name=v('name');o.exp=v('exp');o.notice=v('notice')}else if(v('sal'))o.sal=currentCountry.currency+' '+v('sal').replace(/^[A-Z]{3}\s*/i,'');
  const btn=e.submitter;if(btn)btn.disabled=true;
  const r=editId?await api('/api/posts/'+editId,'PUT',o):await api('/api/posts','POST',o);
