@@ -9,7 +9,8 @@ async function hashPin(pin,salt){const k=await crypto.subtle.importKey('raw',te.
 let ready;
 const init=env=>ready||(ready=env.DB.batch([
  env.DB.prepare('CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,phone TEXT,role TEXT,exp INTEGER)'),
- env.DB.prepare('CREATE TABLE IF NOT EXISTS attempts(k TEXT,ts INTEGER)')]));
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS attempts(k TEXT,ts INTEGER)'),
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,post_id TEXT,thread TEXT,sender TEXT,recipient TEXT,body TEXT,ts INTEGER,seen INTEGER NOT NULL DEFAULT 0)')]));
 const blocked=async(env,k)=>(await env.DB.prepare('SELECT COUNT(*) n FROM attempts WHERE k=?1 AND ts>?2').bind(k,Date.now()-9e5).first()).n>=8;
 const fail=(env,k)=>env.DB.prepare('INSERT INTO attempts VALUES(?1,?2)').bind(k,Date.now()).run();
 const clear=(env,k)=>env.DB.prepare('DELETE FROM attempts WHERE k=?1').bind(k).run();
@@ -27,12 +28,15 @@ function clean(b,t){
  return o}
 const COLS='position=?1,category=?2,qualification=?3,location=?4,description=?5,whatsapp=?6,country=?7,country_code=?8,currency=?9,name=?10,experience=?11,notice=?12,salary=?13';
 const vals=o=>[o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary];
+const regionName=c=>{try{return new Intl.DisplayNames(['en'],{type:'region'}).of(c)||c}catch(e){return c}};
 async function api(req,env,p,m,ip){
+ const cc=String((req.cf&&req.cf.country)||'').toUpperCase();
+ if(p==='/api/country'&&m==='GET')return J({code:cc,name:/^[A-Z]{2}$/.test(cc)?regionName(cc):''});
  const b=(m==='POST'||m==='PUT')?await req.json().catch(()=>({})):{};
  const me=await who(req,env),adm=me&&me.role==='admin',usr=me&&me.role==='user';
  if(p==='/api/state'&&m==='GET'){
   const rows=(await env.DB.prepare('SELECT * FROM posts WHERE post_date>=?1 ORDER BY post_date DESC,created_at DESC LIMIT 600').bind(today(6)).all()).results;
-  const posts=[];for(const r of rows){if(adm||(usr&&r.owner===me.phone))posts.push(out(r,true));else if(r.status==='approved')posts.push(out(r,false))}
+  const posts=[];for(const r of rows){if(adm)posts.push(out(r,true));else if(r.country_code&&r.country_code===cc){if(usr&&r.owner===me.phone)posts.push(out(r,true));else if(r.status==='approved')posts.push(out(r,false))}}
   const pl=(await env.DB.prepare('SELECT * FROM plans').all()).results,links={};
   pl.forEach(x=>{if(x.payment_link)links[x.id]=x.payment_link});
   return J({posts,plans:pl.map(x=>({id:x.id,type:x.type,name:x.name,price:x.price,free:!!x.is_free})),links})}
@@ -50,11 +54,40 @@ async function api(req,env,p,m,ip){
   if(String(b.pin||'')!==String(env.ADMIN_PIN)){await fail(env,k);return J({error:'Wrong PIN.'},401)}
   await clear(env,k);return J({token:await session(env,'admin','admin',8)})}
  if(!me)return J({error:'Please log in again.'},401);
+ if(p==='/api/messages'&&m==='GET'){
+  if(!usr)return J({messages:[],unread:0});
+  const rows=(await env.DB.prepare('SELECT m.id,m.post_id,m.thread,m.sender,m.recipient,m.body,m.ts,m.seen,p.position pos,p.owner powner FROM messages m LEFT JOIN posts p ON p.id=m.post_id WHERE m.sender=?1 OR m.recipient=?1 ORDER BY m.id DESC LIMIT 300').bind(me.phone).all()).results;
+  return J({unread:rows.filter(r=>r.recipient===me.phone&&!r.seen).length,messages:rows.map(r=>({id:r.id,thread:r.thread,postId:r.post_id,pos:r.post_id==='admin'?'JobMate admin':(r.pos||''),asOwner:r.powner===me.phone,mine:r.sender===me.phone,body:r.body,ts:r.ts,seen:!!r.seen}))})}
+ if(p==='/api/messages/read'&&m==='POST'){if(usr)await env.DB.prepare('UPDATE messages SET seen=1 WHERE thread=?1 AND recipient=?2').bind(String(b.thread||''),me.phone).run();return J({ok:true})}
+ if(p==='/api/messages'&&m==='POST'){
+  if(!usr)return J({error:'Please log in to send messages.'},401);
+  const body=String(b.body||'').trim().slice(0,500);if(!body)return J({error:'Write a message first.'},400);
+  const lim=async()=>(await env.DB.prepare('SELECT COUNT(*) n FROM messages WHERE sender=?1 AND ts>?2').bind(me.phone,Date.now()-36e5).first()).n>=20;
+  if(b.postId==='admin'){
+   if(await lim())return J({error:'Too many messages. Please try again later.'},429);
+   const ex=await env.DB.prepare("SELECT thread FROM messages WHERE post_id='admin' AND (sender=?1 OR recipient=?1) LIMIT 1").bind(me.phone).first(),thread=ex?ex.thread:rnd(6);
+   await env.DB.prepare("INSERT INTO messages(post_id,thread,sender,recipient,body,ts) VALUES('admin',?1,?2,'admin',?3,?4)").bind(thread,me.phone,body,Date.now()).run();
+   return J({ok:true,thread})}
+  const post=await env.DB.prepare('SELECT * FROM posts WHERE id=?1').bind(String(b.postId||'')).first();
+  if(!post)return J({error:'This post is no longer available.'},404);
+  if(await lim())return J({error:'Too many messages. Please try again later.'},429);
+  let thread=String(b.thread||''),to;
+  if(post.owner===me.phone){
+   const o=thread?await env.DB.prepare('SELECT sender FROM messages WHERE thread=?1 AND post_id=?2 AND sender!=?3 LIMIT 1').bind(thread,post.id,me.phone).first():null;
+   if(!o)return J({error:'Conversation not found.'},404);to=o.sender}
+  else{
+   const ex=await env.DB.prepare('SELECT thread FROM messages WHERE post_id=?1 AND (sender=?2 OR recipient=?2) LIMIT 1').bind(post.id,me.phone).first();
+   if(ex)thread=ex.thread;
+   else{if(post.status!=='approved'||post.country_code!==cc)return J({error:'This post is not available to you.'},403);thread=rnd(6)}
+   to=post.owner}
+  await env.DB.prepare('INSERT INTO messages(post_id,thread,sender,recipient,body,ts) VALUES(?1,?2,?3,?4,?5,?6)').bind(post.id,thread,me.phone,to,body,Date.now()).run();
+  return J({ok:true,thread})}
  if(p==='/api/posts'&&m==='POST'){
   if(!usr)return J({error:'Please log in to post.'},401);
   const t=b.t==='H'?'H':'W',plan=await env.DB.prepare('SELECT * FROM plans WHERE id=?1').bind(String(b.plan||'')).first();
   if(!plan||plan.type!==t)return J({error:'Please select a valid plan for this post type.'},400);
-  const o=clean(b,t);if(o.error)return J(o,400);
+  if(!/^[A-Z]{2}$/.test(cc)||cc==='XX'||cc==='T1')return J({error:'We could not detect your country, so posting is not available right now.'},400);
+  const o=clean(b,t);if(o.error)return J(o,400);o.country_code=cc;o.country=regionName(cc);
   let pay='not-required',ref='';
   if(plan.is_free){const u=await env.DB.prepare('SELECT free_week FROM users WHERE phone=?1').bind(me.phone).first();if(u&&u.free_week===week())return J({error:'Your free weekly post has already been used.'},400);await env.DB.prepare('UPDATE users SET free_week=?1 WHERE phone=?2').bind(week(),me.phone).run()}
   else{ref=String(b.paymentRef||'').trim().slice(0,40);if(!ref)return J({error:'Enter your PayPal transaction ID for payment verification.'},400);pay='pending'}
@@ -68,10 +101,19 @@ async function api(req,env,p,m,ip){
   if(!r)return J({error:'Post not found.'},404);
   if(!adm&&r.owner!==me.phone)return J({error:'Not allowed.'},403);
   if(m==='DELETE'){await env.DB.prepare('DELETE FROM posts WHERE id=?1').bind(r.id).run();return J({ok:true})}
-  const o=clean(b,r.type);if(o.error)return J(o,400);
+  const o=clean(b,r.type);if(o.error)return J(o,400);o.country=r.country;o.country_code=r.country_code;
   await env.DB.prepare('UPDATE posts SET '+COLS+',status=?14 WHERE id=?15').bind(...vals(o),adm?r.status:'pending',r.id).run();
   return J({ok:true})}
  if(!adm)return J({error:'Admin only.'},403);
+ if(p==='/api/admin/messages'&&m==='GET'){
+  const rows=(await env.DB.prepare("SELECT * FROM messages WHERE post_id='admin' ORDER BY id DESC LIMIT 500").all()).results;
+  return J({messages:rows.map(r=>({id:r.id,thread:r.thread,phone:r.sender==='admin'?r.recipient:r.sender,mine:r.sender==='admin',body:r.body,ts:r.ts,seen:!!r.seen}))})}
+ if(p==='/api/admin/messages/read'&&m==='POST'){await env.DB.prepare("UPDATE messages SET seen=1 WHERE thread=?1 AND recipient='admin'").bind(String(b.thread||'')).run();return J({ok:true})}
+ if(p==='/api/admin/messages'&&m==='POST'){
+  const body=String(b.body||'').trim().slice(0,500),u=await env.DB.prepare("SELECT sender FROM messages WHERE thread=?1 AND post_id='admin' AND sender!='admin' LIMIT 1").bind(String(b.thread||'')).first();
+  if(!body||!u)return J({error:'Message or conversation not found.'},400);
+  await env.DB.prepare("INSERT INTO messages(post_id,thread,sender,recipient,body,ts) VALUES('admin',?1,'admin',?2,?3,?4)").bind(String(b.thread),u.sender,body,Date.now()).run();
+  return J({ok:true})}
  mt=p.match(/^\/api\/admin\/posts\/([\w-]+)\/(approve|reject|payok|payno)$/);
  if(mt&&m==='POST'){
   const r=await env.DB.prepare('SELECT * FROM posts WHERE id=?1').bind(mt[1]).first();
@@ -84,11 +126,3 @@ async function api(req,env,p,m,ip){
   return J({ok:true})}
  if(p==='/api/admin/plans'&&m==='PUT'){
   const pl=(Array.isArray(b.plans)?b.plans:[]).slice(0,20),L=b.links||{};
-  await env.DB.batch([env.DB.prepare('DELETE FROM plans'),...pl.map(x=>{const l=String(L[x.id]||'').slice(0,500);return env.DB.prepare('INSERT INTO plans(id,type,name,price,is_free,payment_link) VALUES(?1,?2,?3,?4,?5,?6)').bind(String(x.id).slice(0,40),x.type==='H'?'H':'W',String(x.name||'').slice(0,80),Number(x.price)||0,x.free?1:0,!x.free&&/^https?:\/\//i.test(l)?l:null)})]);
-  return J({ok:true})}
- return J({error:'Not found.'},404)}
-export default{async fetch(req,env){
- const p=new URL(req.url).pathname;
- if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
- try{await init(env);return await api(req,env,p,req.method,req.headers.get('cf-connecting-ip')||'x')}
- catch(e){return J({error:'Server error. Please try again.'},500)}}};
