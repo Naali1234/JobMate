@@ -54,7 +54,7 @@ async function api(req,env,p,m,ip){
   if(String(b.pin||'')!==String(env.ADMIN_PIN)){await fail(env,k);return J({error:'Wrong PIN.'},401)}
   await clear(env,k);return J({token:await session(env,'admin','admin',8)})}
  if(!me)return J({error:'Please log in again.'},401);
- if(p==='/api/messages'&&m==='GET'){
+  if(p==='/api/messages'&&m==='GET'){
   if(!usr)return J({messages:[],unread:0});
   const rows=(await env.DB.prepare('SELECT m.id,m.post_id,m.thread,m.sender,m.recipient,m.body,m.ts,m.seen,p.position pos,p.owner powner FROM messages m LEFT JOIN posts p ON p.id=m.post_id WHERE m.sender=?1 OR m.recipient=?1 ORDER BY m.id DESC LIMIT 300').bind(me.phone).all()).results;
   return J({unread:rows.filter(r=>r.recipient===me.phone&&!r.seen).length,messages:rows.map(r=>({id:r.id,thread:r.thread,postId:r.post_id,pos:r.post_id==='admin'?'JobMate admin':(r.pos||''),asOwner:r.powner===me.phone,mine:r.sender===me.phone,body:r.body,ts:r.ts,seen:!!r.seen}))})}
@@ -126,3 +126,11 @@ async function api(req,env,p,m,ip){
   return J({ok:true})}
  if(p==='/api/admin/plans'&&m==='PUT'){
   const pl=(Array.isArray(b.plans)?b.plans:[]).slice(0,20),L=b.links||{};
+  await env.DB.batch([env.DB.prepare('DELETE FROM plans'),...pl.map(x=>{const l=String(L[x.id]||'').slice(0,500);return env.DB.prepare('INSERT INTO plans(id,type,name,price,is_free,payment_link) VALUES(?1,?2,?3,?4,?5,?6)').bind(String(x.id).slice(0,40),x.type==='H'?'H':'W',String(x.name||'').slice(0,80),Number(x.price)||0,x.free?1:0,!x.free&&/^https?:\/\//i.test(l)?l:null)})]);
+  return J({ok:true})}
+ return J({error:'Not found.'},404)}
+export default{async fetch(req,env){
+ const p=new URL(req.url).pathname;
+ if(!p.startsWith('/api/'))return env.ASSETS.fetch(req);
+ try{await init(env);return await api(req,env,p,req.method,req.headers.get('cf-connecting-ip')||'x')}
+ catch(e){return J({error:'Server error. Please try again.'},500)}}};
