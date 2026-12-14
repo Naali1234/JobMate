@@ -10,7 +10,8 @@ let ready;
 const init=env=>ready||(ready=(async()=>{await env.DB.batch([
  env.DB.prepare('CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,phone TEXT,role TEXT,exp INTEGER)'),
  env.DB.prepare('CREATE TABLE IF NOT EXISTS attempts(k TEXT,ts INTEGER)'),
- env.DB.prepare('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,post_id TEXT,thread TEXT,sender TEXT,recipient TEXT,body TEXT,ts INTEGER,seen INTEGER NOT NULL DEFAULT 0)')]);for(const c of ['email TEXT','contact_via TEXT']){try{await env.DB.prepare('ALTER TABLE posts ADD COLUMN '+c).run()}catch(e){}}})());
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,post_id TEXT,thread TEXT,sender TEXT,recipient TEXT,body TEXT,ts INTEGER,seen INTEGER NOT NULL DEFAULT 0)'),
+ env.DB.prepare('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)')]);for(const c of ['email TEXT','contact_via TEXT']){try{await env.DB.prepare('ALTER TABLE posts ADD COLUMN '+c).run()}catch(e){}}})());
 const blocked=async(env,k)=>(await env.DB.prepare('SELECT COUNT(*) n FROM attempts WHERE k=?1 AND ts>?2').bind(k,Date.now()-9e5).first()).n>=8;
 const fail=(env,k)=>env.DB.prepare('INSERT INTO attempts VALUES(?1,?2)').bind(k,Date.now()).run();
 const clear=(env,k)=>env.DB.prepare('DELETE FROM attempts WHERE k=?1').bind(k).run();
@@ -34,6 +35,7 @@ const regionName=c=>{try{return new Intl.DisplayNames(['en'],{type:'region'}).of
 async function api(req,env,p,m,ip){
  const cc=String((req.cf&&req.cf.country)||'').toUpperCase();
  if(p==='/api/country'&&m==='GET')return J({code:cc,name:/^[A-Z]{2}$/.test(cc)?regionName(cc):''});
+ if(p==='/api/header'&&m==='GET'){const r=await env.DB.prepare("SELECT v FROM settings WHERE k='header'").first(),mm=r&&r.v.match(/^data:image\/jpeg;base64,(.+)$/);if(!mm)return new Response('',{status:404});const bin=atob(mm[1]),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Response(u,{headers:{'content-type':'image/jpeg','cache-control':'public, max-age=3600'}})}
  const b=(m==='POST'||m==='PUT')?await req.json().catch(()=>({})):{};
  const me=await who(req,env),adm=me&&me.role==='admin',usr=me&&me.role==='user';
  if(p==='/api/state'&&m==='GET'){
@@ -41,7 +43,8 @@ async function api(req,env,p,m,ip){
   const posts=[];for(const r of rows){if(adm)posts.push(out(r,true));else if(r.country_code&&r.country_code===cc){if(usr&&r.owner===me.phone)posts.push(out(r,true));else if(r.status==='approved')posts.push(out(r,false))}}
   const pl=(await env.DB.prepare('SELECT * FROM plans').all()).results,links={};
   pl.forEach(x=>{if(x.payment_link)links[x.id]=x.payment_link});
-  return J({posts,plans:pl.map(x=>({id:x.id,type:x.type,name:x.name,price:x.price,free:!!x.is_free})),links})}
+  const hvr=await env.DB.prepare("SELECT v FROM settings WHERE k='header_v'").first();
+  return J({posts,hv:hvr?hvr.v:'',plans:pl.map(x=>({id:x.id,type:x.type,name:x.name,price:x.price,free:!!x.is_free})),links})}
  if(p==='/api/login'&&m==='POST'){
   const phone=String(b.phone||'').replace(/\D/g,''),pin=String(b.pin||''),k='u:'+phone;
   if(phone.length<6||phone.length>16||!/^\d{4}$/.test(pin))return J({error:'Enter a valid mobile number and 4-digit PIN.'},400);
@@ -65,6 +68,7 @@ async function api(req,env,p,m,ip){
   if(!usr)return J({error:'Please log in to send messages.'},401);
   const body=String(b.body||'').trim().slice(0,500);if(!body)return J({error:'Write a message first.'},400);
   const lim=async()=>(await env.DB.prepare('SELECT COUNT(*) n FROM messages WHERE sender=?1 AND ts>?2').bind(me.phone,Date.now()-36e5).first()).n>=20;
+  if(b.postId!=='admin'){const pp=await env.DB.prepare('SELECT owner FROM posts WHERE id=?1').bind(String(b.postId||'')).first();if(pp&&pp.owner==='admin')b.postId='admin'}
   if(b.postId==='admin'){
    if(await lim())return J({error:'Too many messages. Please try again later.'},429);
    const ex=await env.DB.prepare("SELECT thread FROM messages WHERE post_id='admin' AND (sender=?1 OR recipient=?1) LIMIT 1").bind(me.phone).first(),thread=ex?ex.thread:rnd(6);
@@ -107,6 +111,17 @@ async function api(req,env,p,m,ip){
   await env.DB.prepare('UPDATE posts SET '+COLS+',status=?16 WHERE id=?17').bind(...vals(o),adm?r.status:(r.payment_status==='not-required'?r.status:'pending'),r.id).run();
   return J({ok:true})}
  if(!adm)return J({error:'Admin only.'},403);
+ if(p==='/api/admin/header'&&m==='PUT'){const im=String(b.image||'');if(!/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(im)||im.length>1400000)return J({error:'The image is too large or is not a JPEG.'},400);await env.DB.batch([env.DB.prepare("INSERT OR REPLACE INTO settings(k,v) VALUES('header',?1)").bind(im),env.DB.prepare("INSERT OR REPLACE INTO settings(k,v) VALUES('header_v',?1)").bind(String(Date.now()))]);return J({ok:true})}
+ if(p==='/api/admin/header'&&m==='DELETE'){await env.DB.prepare("DELETE FROM settings WHERE k IN ('header','header_v')").run();return J({ok:true})}
+ if(p==='/api/admin/posts'&&m==='POST'){
+  const t=b.t==='H'?'H':'W',code=String(b.countryCode||'').toUpperCase();
+  if(!/^[A-Z]{2}$/.test(code))return J({error:'Choose a country.'},400);
+  const o=clean(b,t);if(o.error)return J(o,400);o.country_code=code;o.country=regionName(code);
+  const d=/^\d{4}-\d{2}-\d{2}$/.test(b.d||'')&&Math.abs(Date.parse(b.d)-Date.parse(today()))<=1.5*864e5?b.d:today(),id='p'+rnd(8);
+  await env.DB.prepare('INSERT INTO posts(id,owner,type,position,category,qualification,location,description,whatsapp,country,country_code,currency,name,experience,notice,salary,plan,status,payment_status,payment_ref,color,post_date,email,contact_via) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)')
+   .bind(id,'admin',t,o.position,o.category,o.qualification,o.location,o.description,o.whatsapp,o.country,o.country_code,o.currency,o.name,o.experience,o.notice,o.salary,'admin','approved','not-required','',Math.floor(Math.random()*7),d,o.email,o.via).run();
+  return J({ok:true,id})}
+
  if(p==='/api/admin/messages'&&m==='GET'){
   const rows=(await env.DB.prepare("SELECT * FROM messages WHERE post_id='admin' ORDER BY id DESC LIMIT 500").all()).results;
   return J({messages:rows.map(r=>({id:r.id,thread:r.thread,phone:r.sender==='admin'?r.recipient:r.sender,mine:r.sender==='admin',body:r.body,ts:r.ts,seen:!!r.seen}))})}
