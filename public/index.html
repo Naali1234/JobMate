@@ -70,6 +70,14 @@ form textarea{min-height:90px}
 #adl.admin-dialog{width:min(790px,calc(100vw - 28px));max-width:790px;max-height:94vh}
 #adl.admin-dialog .dl{max-height:94vh;overflow:auto}
 @media(max-width:700px){#adl.admin-dialog{width:calc(100vw - 16px);max-height:96vh}#adl.admin-dialog .dl{padding:12px}}
+/* header royal blue, white board, compact toolbar */
+:root,:root:not([data-theme="light"]),:root[data-theme="dark"]{--navy:#2F5FA7;--navy2:#3A6DB8;--cork:#FFFFFF;--cork-ink:#2B3A55}
+.note{box-shadow:0 2px 6px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.08)}
+header{padding:10px 12px 6px}
+.hd{margin-bottom:6px}
+.bar{gap:5px}
+.bar .b,.bar select,.bar input{min-height:24px}
+.chips .b{min-height:24px}
 @media(min-width:900px){.hd{min-height:clamp(140px,14vw,195px)}.sky{object-position:center 42%}}
 .bar #contactBtn,.bar #inboxBtn{order:4;flex:0 0 auto}.bar #contactBtn{margin-left:auto}.bar #accountInfo{display:none}
 #adl.admin-dialog.admin-login{width:min(290px,calc(100vw - 28px));max-width:290px;max-height:none}#adl.admin-dialog.admin-login .dl{padding:12px;gap:8px}#adl.admin-login h2{font-size:16px}#adl.admin-login .fl input{min-height:34px}
